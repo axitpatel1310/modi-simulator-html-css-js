@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Modi Simulator</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: linear-gradient(#70c5ce, #ffffff);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+  }
+  canvas {
+    display: block; width: 100vw; height: 100vh;
+    background: linear-gradient(#70c5ce, #ffffff);
+  }
+  #score {
+    position: fixed; top: 18px; left: 50%; transform: translateX(-50%);
+    font-size: 36px; font-weight: 800; color: #222;
+    text-shadow: 2px 2px 4px rgba(255,255,255,0.7);
+    user-select: none; pointer-events: none; display: none;
+  }
+  #restart, #startBtn {
+    position: fixed; left: 50%; transform: translateX(-50%);
+    padding: 12px 24px; font-size: 18px; font-weight: 700;
+    background-color: #2563eb; color: #fff; border: none;
+    border-radius: 999px; cursor: pointer;
+    box-shadow: 0 6px 16px rgba(0,0,0,0.25);
+  }
+  #restart { bottom: 50px; display: none; }
+  #restart:hover, #startBtn:hover { background-color: #1d4ed8; }
+  #startBtn { top: 45%; display: inline-block; }
+
+  /* Notice Board (Hint) */
+  #hint {
+    position: fixed;
+    top: calc(45% + 80px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: #fffef0;
+    border: 3px solid #d4b05e;
+    border-radius: 12px;
+    width: min(90%, 380px);
+    padding: 16px 20px;
+    color: #222;
+    box-shadow: 0 10px 25px rgba(0,0,0,0.15);
+    font-family: "Segoe UI", sans-serif;
+    text-align: left;
+  }
+  #hint h3 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    color: #b45309;
+    text-align: center;
+    text-shadow: 0 1px 0 rgba(255,255,255,0.7);
+  }
+  #hint p { margin: 4px 0; line-height: 1.4; }
+</style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <div id="score">Score: 0</div>
+  <button id="restart">Restart</button>
+  <button id="startBtn">Start Play</button>
+  <div id="hint">
+    <h3>Jaruri Suchna</h3>
+    <p>
+      Yaha <strong>Maha Manav</strong> Simulator mein apka swagat hai..<br>
+      Aaiye sath milkar desh ko barbaad karte hai..
+    </p>
+    <br>    
+    <p style="font-size: 0.9rem; color: #555;">
+      <i>Important Note: Dharam Khatre mein hai toh hum vote chori karke aap logo ko bacha lengey... <br><b>- Famous ChaiWala</b></i>
+    </p>
+  </div>
+
+  <audio id="startMusic" loop>
+    <source src="modi.mp3" type="audio/mp3">
+  </audio>
+  <audio id="lossMusic">
+    <source src="gandhi.mp3" type="audio/mp3">
+  </audio>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const scoreDisplay = document.getElementById("score");
+const restartBtn = document.getElementById("restart");
+const startBtn = document.getElementById("startBtn");
+const hint = document.getElementById("hint");
+
+const startMusic = document.getElementById("startMusic");
+const lossMusic  = document.getElementById("lossMusic");
+const flapSound  = document.getElementById("flapSound");
+const pointSound = document.getElementById("pointSound");
+
+function playSafe(el, reset=true){
+  if (!el) return;
+  try {
+    if (reset) el.currentTime = 0;
+    const p = el.play();
+    if (p && typeof p.catch === "function") p.catch(()=>{});
+  } catch {}
+}
+
+function pauseReset(el){
+  if (!el) return;
+  try { el.pause(); el.currentTime = 0; } catch {}
+}
+
+function resizeCanvas(){ canvas.width = innerWidth; canvas.height = innerHeight; }
+addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+const birdImg = new Image();
+const pipeImg = new Image();
+birdImg.src = "modi.png";
+pipeImg.src = "gandhi.png";
+
+const birdMask = document.createElement("canvas");
+const pipeMask = document.createElement("canvas");
+let birdData = null, pipeData = null;
+
+function buildMasksWhenReady() {
+  if (birdImg.complete && pipeImg.complete && birdImg.naturalWidth && pipeImg.naturalWidth) {
+    birdMask.width = birdImg.naturalWidth;
+    birdMask.height = birdImg.naturalHeight;
+    const bctx = birdMask.getContext("2d");
+    bctx.clearRect(0,0,birdMask.width,birdMask.height);
+    bctx.drawImage(birdImg, 0, 0);
+    birdData = bctx.getImageData(0,0,birdMask.width,birdMask.height).data;
+
+    pipeMask.width = pipeImg.naturalWidth;
+    pipeMask.height = pipeImg.naturalHeight;
+    const pctx = pipeMask.getContext("2d");
+    pctx.clearRect(0,0,pipeMask.width,pipeMask.height);
+    pctx.drawImage(pipeImg, 0, 0);
+    pipeData = pctx.getImageData(0,0,pipeMask.width,pipeMask.height).data;
+  } else {
+    birdImg.addEventListener("load", buildMasksWhenReady, { once:true });
+    pipeImg.addEventListener("load", buildMasksWhenReady, { once:true });
+  }
+}
+buildMasksWhenReady();
+
+let bird, pipes, score, gameOver, gameStarted;
+const GROUND_H = 30;
+
+const SCROLL_SPEED = 1.5;
+const GRAVITY = 0.25;
+const LIFT = -6;
+
+const PIPE_WIDTH = 100;
+const GAP_MIN = 180;
+const GAP_MAX = 230;
+const H_SPACING = 300;
+
+function resetGameVars(){
+  const scaleBase = Math.min(canvas.width, canvas.height);
+  bird = {
+    x: Math.max(120, canvas.width * 0.2),
+    y: canvas.height / 2,
+    v: 0,
+    w: Math.max(40, Math.floor(scaleBase * 0.05)),
+    h: Math.max(40, Math.floor(scaleBase * 0.05)),
+  };
+  score = 0;
+  pipes = [];
+  gameOver = false;
+  scoreDisplay.textContent = "Score: 0";
+}
+
+function randomGap(){ return Math.floor(Math.random()*(GAP_MAX-GAP_MIN+1))+GAP_MIN; }
+
+function addPipe(){
+  const gap = randomGap();
+  const top = Math.random() * (canvas.height * 0.55);
+  const bottom = top + gap;
+  pipes.push({ x: canvas.width, w: PIPE_WIDTH, top, bottom, passed: false });
+}
+
+function updatePipes(){
+  for (const p of pipes) p.x -= SCROLL_SPEED;
+  if (pipes.length === 0) addPipe();
+  else {
+    const r = pipes[pipes.length-1];
+    if (r.x < canvas.width - H_SPACING) addPipe();
+  }
+  if (pipes.length && pipes[0].x + pipes[0].w < 0) pipes.shift();
+}
+
+function drawBackground(){
+  ctx.fillStyle = "#654321";
+  ctx.fillRect(0, canvas.height - GROUND_H, canvas.width, GROUND_H);
+}
+
+function drawPipes(){
+  for (const p of pipes) {
+    const th = p.top;
+    const bh = canvas.height - p.bottom;
+
+    ctx.save();
+    ctx.translate(p.x, th);
+    ctx.scale(1, -1);
+    ctx.drawImage(pipeImg, 0, 0, p.w, th);
+    ctx.restore();
+    ctx.drawImage(pipeImg, p.x, p.bottom, p.w, bh);
+  }
+}
+
+function drawBird(){
+  ctx.drawImage(birdImg, bird.x - bird.w/2, bird.y - bird.h/2, bird.w, bird.h);
+}
+
+function updateBird(){ bird.v += GRAVITY; bird.y += bird.v; }
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  drawBackground();
+  drawPipes();
+  drawBird();
+}
+
+function update(){
+  if (gameOver) return;
+  updateBird();
+  updatePipes();
+  updateScore();
+  if (hitWallOrGround() || hitAnyPipePixelPerfect()) {
+    handleLoss();
+  }
+}
+
+function hitWallOrGround(){
+  if (bird.y - bird.h/2 < 0) return true;
+  if (bird.y + bird.h/2 > canvas.height - GROUND_H) return true;
+  return false;
+}
+
+function rectsOverlap(ax,ay,aw,ah,bx,by,bw,bh){
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+const ALPHA_THRESHOLD = 10;
+function alphaAtBird(ix, iy){
+  if (!birdData) return 255;
+  ix = Math.max(0, Math.min(birdMask.width-1, ix|0));
+  iy = Math.max(0, Math.min(birdMask.height-1, iy|0));
+  return birdData[(iy*birdMask.width + ix)*4 + 3];
+}
+function alphaAtPipe(ix, iy){
+  if (!pipeData) return 255;
+  ix = Math.max(0, Math.min(pipeMask.width-1, ix|0));
+  iy = Math.max(0, Math.min(pipeMask.height-1, iy|0));
+  return pipeData[(iy*pipeMask.width + ix)*4 + 3];
+}
+
+function screenToBirdSrc(px, py){
+  const bx = bird.x - bird.w/2;
+  const by = bird.y - bird.h/2;
+  const u = (px - bx) / bird.w;
+  const v = (py - by) / bird.h;
+  return { sx: u * birdMask.width, sy: v * birdMask.height };
+}
+
+function screenToPipeSrc(px, py, pipe, isTop){
+  if (isTop){
+    const u = (px - pipe.x) / pipe.w;
+    const v = (pipe.top - py) / pipe.top;
+    return { sx: u * pipeMask.width, sy: v * pipeMask.height };
+  } else {
+    const u = (px - pipe.x) / pipe.w;
+    const v = (py - pipe.bottom) / (canvas.height - pipe.bottom);
+    return { sx: u * pipeMask.width, sy: v * pipeMask.height };
+  }
+}
+
+function hitAnyPipePixelPerfect(){
+  const bx = bird.x - bird.w/2, by = bird.y - bird.h/2, bw = bird.w, bh = bird.h;
+  for (const p of pipes) {
+    const topRect = { x: p.x, y: 0, w: p.w, h: p.top };
+    const botRect = { x: p.x, y: p.bottom, w: p.w, h: canvas.height - p.bottom };
+    if (topRect.h > 0 && rectsOverlap(bx,by,bw,bh, topRect.x,topRect.y,topRect.w,topRect.h)) {
+      if (pixelOverlapBirdWithPipeRegion(p, true)) return true;
+    }
+    if (botRect.h > 0 && rectsOverlap(bx,by,bw,bh, botRect.x,botRect.y,botRect.w,botRect.h)) {
+      if (pixelOverlapBirdWithPipeRegion(p, false)) return true;
+    }
+  }
+  return false;
+}
+
+function pixelOverlapBirdWithPipeRegion(pipe, isTop){
+  const rx1 = Math.max(bird.x - bird.w/2, pipe.x);
+  const ry1 = Math.max(bird.y - bird.h/2, isTop ? 0 : pipe.bottom);
+  const rx2 = Math.min(bird.x + bird.w/2, pipe.x + pipe.w);
+  const ry2 = Math.min(bird.y + bird.h/2, isTop ? pipe.top : canvas.height);
+
+  if (rx2 <= rx1 || ry2 <= ry1) return false;
+
+  for (let y = ry1|0; y < ry2; y++) {
+    for (let x = rx1|0; x < rx2; x++) {
+      const { sx: bsx, sy: bsy } = screenToBirdSrc(x, y);
+      if (bsx < 0 || bsy < 0 || bsx >= birdMask.width || bsy >= birdMask.height) continue;
+      const ba = alphaAtBird(bsx, bsy);
+      if (ba <= ALPHA_THRESHOLD) continue;
+
+      const { sx: psx, sy: psy } = screenToPipeSrc(x, y, pipe, isTop);
+      if (psx < 0 || psy < 0 || psx >= pipeMask.width || psy >= pipeMask.height) continue;
+      const pa = alphaAtPipe(psx, psy);
+      if (pa <= ALPHA_THRESHOLD) continue;
+
+      return true;
+    }
+  }
+  return false;
+}
+
+function updateScore(){
+  for (const p of pipes) {
+    if (!p.passed && bird.x > p.x + p.w) {
+      p.passed = true;
+      score++;
+      playSafe(pointSound);
+      scoreDisplay.textContent = `Score: ${score}`;
+    }
+  }
+}
+
+function drawFrame(){ ctx.clearRect(0,0,canvas.width,canvas.height); drawBackground(); drawPipes(); drawBird(); }
+function step(){ if (gameOver) return; updateBird(); updatePipes(); updateScore(); if (hitWallOrGround() || hitAnyPipePixelPerfect()) handleLoss(); }
+function loop(){ step(); drawFrame(); if (!gameOver) requestAnimationFrame(loop); }
+
+function flap(){
+  if (!gameStarted || gameOver) return;
+  bird.v = LIFT;
+  playSafe(flapSound);
+}
+
+canvas.addEventListener("click", flap);
+addEventListener("keydown", e => { if (e.code === "Space") { e.preventDefault(); flap(); } });
+
+function handleLoss(){
+  gameOver = true;
+  restartBtn.style.display = "inline-block";
+  pauseReset(startMusic);
+  playSafe(lossMusic, true);
+}
+
+function startGame(){
+  if (!gameStarted) {
+    pauseReset(lossMusic);
+    startMusic.currentTime = 0;
+    playSafe(startMusic, false);
+    gameStarted = true;
+    scoreDisplay.style.display = "block";
+    startBtn.style.display = "none";
+    hint.style.display = "none";
+    resetGameVars();
+    loop();
+  }
+}
+
+function restartGame(){
+  pauseReset(lossMusic);
+  startMusic.currentTime = 0;
+  playSafe(startMusic, false);
+  resetGameVars();
+  restartBtn.style.display = "none";
+  gameOver = false;
+  loop();
+}
+
+startBtn.addEventListener("click", startGame);
+restartBtn.addEventListener("click", restartGame);
+
+(function init(){
+  gameStarted = false;
+  restartBtn.style.display = "none";
+  scoreDisplay.style.display = "none";
+})();
+</script>
+</body>
+</html>
